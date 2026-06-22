@@ -1,0 +1,10 @@
+(* MLB for the vendored sml-json library: the sml-parsec core plus the JSON
+   sources (parser + serializer). Consumers reference this file. *)
+
+$(SML_LIB)/basis/basis.mlb
+
+sml-parsec/parsec.mlb
+
+json.sig
+json.sml
+jsonPretty.sml

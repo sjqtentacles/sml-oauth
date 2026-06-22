@@ -1,0 +1,143 @@
+(* oauth.sig
+
+   OAuth 2.0 (RFC 6749) + PKCE (RFC 7636) as a pure sans-IO state machine.
+
+   The library is split into five modules:
+
+     - `OAuthPkce`    -- generate a PKCE {verifier, challenge, method} triple
+       from a caller-supplied seed. The challenge is
+       `Base64.encodeUrl (Sha256.digest verifier)` per RFC 7636 section 4.2.
+       `method` is always `"S256"`; callers that prefer `"plain"` may set the
+       challenge to the verifier directly.
+     - `OAuthUrl`     -- build the authorization-endpoint URL with all required
+       query parameters (response_type=code, client_id, redirect_uri, scope,
+       state, code_challenge, code_challenge_method).
+     - `OAuthToken`   -- the token record `{accessToken, tokenType, expiresIn,
+       refreshToken, scope}`; `fromJson` parses the RFC 6749 section 5.1
+       successful token response.
+     - `OAuthClient`  -- the pure FSM. States: `Idle | Authorizing of pkce |
+       Exchanging of {code, state} | Authenticated of token | Refreshing |
+       Failed`. `step : state * event -> state * request option` advances the
+       machine; the returned request (if any) is to be executed by the caller.
+     - `OAuthRequest` -- HTTP request records for the token exchange and
+       refresh grant types, constructed from the session parameters.
+
+   The library uses `sml-codec` (Base64 + SHA-256) for PKCE, `sml-uri` for URL
+   construction, `sml-json` for token response parsing, and `sml-random` for
+   seeded verifier generation. `sml-crypto` is NOT needed (PKCE uses only
+   SHA-256 + Base64URL, both in sml-codec). *)
+
+signature OAUTH =
+sig
+
+  (* ---- PKCE (RFC 7636) ---- *)
+
+  structure OAuthPkce : sig
+    type pkce = { verifier : string, challenge : string, method : string }
+
+    (* Generate a PKCE triple from a deterministic seed. The verifier is a
+       43-128 character URL-safe string; the challenge is
+       Base64URL(SHA256(verifier)) without padding; method is "S256". *)
+    val generate : Random.t -> pkce * Random.t
+
+    (* Compute the challenge for a known verifier (RFC 7636 Appendix B test
+       vector uses this). challenge = Base64.encodeUrl (Sha256.digest v). *)
+    val challengeFor : string -> string
+
+    (* The RFC 7636 Appendix B test vector. *)
+    val testVerifier  : string
+    val testChallenge : string
+  end
+
+  (* ---- Authorization URL (RFC 6749 section 3.1 / 4.1.1) ---- *)
+
+  structure OAuthUrl : sig
+    (* Build the authorization URL. `endpoint` is the authorization server's
+       endpoint; `redirectUri`, `scopes`, `state`, and `pkce` are the session
+       parameters. The returned URL has response_type=code and all params
+       form-encoded. *)
+    val authorizationUrl :
+      { endpoint    : string,
+        clientId    : string,
+        redirectUri : string,
+        scopes      : string list,
+        state       : string,
+        pkce        : OAuthPkce.pkce } -> string
+  end
+
+  (* ---- Token (RFC 6749 section 5.1) ---- *)
+
+  structure OAuthToken : sig
+    type token =
+      { accessToken  : string,
+        tokenType    : string,
+        expiresIn    : int option,
+        refreshToken : string option,
+        scope        : string option }
+
+    (* Parse a successful token response JSON object. Returns NONE if
+       access_token or token_type is missing. expiresIn is parsed from the
+       optional `expires_in` integer field. *)
+    val fromJson : Json.json -> token option
+
+    (* Convenience: parse a JSON string. *)
+    val fromJsonString : string -> token option
+  end
+
+  (* ---- HTTP request records ---- *)
+
+  structure OAuthRequest : sig
+    (* A simple HTTP request record the caller executes. *)
+    type request =
+      { method  : string,                 (* "POST"                      *)
+        url     : string,                 (* token endpoint URL          *)
+        headers : (string * string) list, (* Content-Type, Authorization *)
+        body    : string }                (* form-encoded body           *)
+
+    (* Token exchange request (authorization_code grant) per RFC 6749 4.1.3. *)
+    val tokenExchange :
+      { tokenEndpoint : string,
+        clientId      : string,
+        clientSecret  : string option,
+        redirectUri   : string,
+        code          : string,
+        pkce          : OAuthPkce.pkce } -> request
+
+    (* Refresh request (refresh_token grant) per RFC 6749 6. *)
+    val refresh :
+      { tokenEndpoint : string,
+        clientId      : string,
+        clientSecret  : string option,
+        refreshToken  : string } -> request
+  end
+
+  (* ---- Client FSM ---- *)
+
+  structure OAuthClient : sig
+    datatype state =
+        Idle
+      | Authorizing of OAuthPkce.pkce * string   (* pkce, state            *)
+      | Exchanging of OAuthPkce.pkce * string * string  (* pkce, code, state *)
+      | Authenticated of OAuthToken.token
+      | Refreshing of OAuthToken.token
+      | Failed of string
+
+    datatype event =
+        StartAuth of OAuthPkce.pkce * string     (* pkce, state            *)
+      | CodeReceived of string * string          (* code, state            *)
+      | TokenReceived of Json.json
+      | TokenExpired
+      | RefreshReceived of Json.json
+      | Error of string
+
+    (* Advance the FSM. Returns the next state and, if the caller should make
+       an HTTP request, SOME request descriptor is returned (the caller maps
+       it to a concrete `OAuthRequest.request` using the session's endpoints).
+       On `CodeReceived` with a mismatched state, the machine resets to Idle
+       and returns NONE (security: never exchange a code from a mismatched
+       state). *)
+    val step : { clientId : string, redirectUri : string,
+                 tokenEndpoint : string, clientSecret : string option }
+               -> state -> event -> state * unit option
+  end
+end

@@ -1,0 +1,7 @@
+(* sml-oauth: public library basis. Re-exports the vendored sml-codec,
+   sml-uri, sml-json, and sml-random plus the oauth sources, so a consumer
+   gets the OAuth structure. *)
+
+$(SML_LIB)/basis/basis.mlb
+
+sources.mlb
