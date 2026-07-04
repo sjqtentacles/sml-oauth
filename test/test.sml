@@ -115,6 +115,24 @@ struct
       val () = checkBool "missing access_token -> NONE"
         (true, not (Option.isSome (OAuth.OAuthToken.fromJsonString badJson)))
 
+      (* Large-integer boundary: sml-json's JInt is now arbitrary-precision
+         (IntInf.int), so a huge `expires_in` parses losslessly and does NOT
+         crash. OAuthToken narrows it to a machine `int`; a literal past the
+         fixed-width `Int` range of BOTH MLton (32-bit default) and Poly/ML
+         (63-bit) -- 99999999999999999999 (~1e20 > 2^63) -- narrows to NONE
+         identically on both compilers, so this run stays byte-identical. The
+         rest of the token (a plain string field) still parses. *)
+      val bigJson =
+        "{\"access_token\":\"BIG\",\"token_type\":\"Bearer\",\"expires_in\":99999999999999999999}"
+      val bigOpt = OAuth.OAuthToken.fromJsonString bigJson
+      val () =
+        case bigOpt of
+            SOME t =>
+              (checkString "big expires_in token still parses" ("BIG", #accessToken t);
+               checkBool "big expires_in narrows to NONE"
+                 (true, not (Option.isSome (#expiresIn t))))
+          | NONE => checkBool "big expires_in token still parses" (true, false)
+
       val () = section "FSM transitions"
 
       val session =

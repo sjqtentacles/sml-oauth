@@ -79,10 +79,16 @@ struct
         | SOME (_, Json.JStr s) => SOME s
         | SOME _ => NONE
 
+    (* `Json.JInt` now carries an arbitrary-precision `IntInf.int`, so we
+       narrow to a machine `int` here. OAuth numeric fields like `expires_in`
+       (a lifetime in seconds) fit comfortably in a machine `int` on both
+       MLton (fixed-width default int, 32-bit) and Poly/ML (fixed-width int,
+       63-bit); a value outside this compiler's `Int` range yields NONE rather
+       than raising `Overflow`. Equivalent to `Json.asInt` on the field value. *)
     fun intField kvs key =
       case List.find (fn (k, _) => k = key) kvs of
           NONE => NONE
-        | SOME (_, Json.JInt n) => SOME n
+        | SOME (_, Json.JInt n) => (SOME (IntInf.toInt n) handle Overflow => NONE)
         | SOME _ => NONE
 
     fun fromJson json =

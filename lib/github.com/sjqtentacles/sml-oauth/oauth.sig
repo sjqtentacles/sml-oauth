@@ -77,7 +77,10 @@ sig
 
     (* Parse a successful token response JSON object. Returns NONE if
        access_token or token_type is missing. expiresIn is parsed from the
-       optional `expires_in` integer field. *)
+       optional `expires_in` integer field, narrowed from the parser's
+       arbitrary-precision `IntInf.int` to a machine `int`; a value outside
+       this compiler's `Int` range narrows to NONE (as if the field were
+       absent) rather than raising. *)
     val fromJson : Json.json -> token option
 
     (* Convenience: parse a JSON string. *)

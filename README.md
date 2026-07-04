@@ -41,6 +41,14 @@ Pure Standard ML using only the Basis library (plus the vendored `sml-codec`,
 Verified on **MLton** and **Poly/ML**, with identical, deterministic output
 across both.
 
+`sml-json` parses JSON integers into an arbitrary-precision `IntInf.int`
+(`JInt of IntInf.int`), so large numeric fields never overflow at parse time —
+neither MLton's fixed-width default `int` (32-bit) nor Poly/ML's fixed-width
+`int` (63-bit) is an arbitrary-precision type. `OAuthToken` narrows the numeric
+`expires_in` field to a machine `int`; a value outside this compiler's `Int`
+range narrows to `NONE` (as if absent) rather than raising, keeping the output
+identical on both compilers.
+
 ## Building and testing
 
 ```sh
