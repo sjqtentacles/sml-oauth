@@ -91,6 +91,42 @@ val (state3, _) = OAuth.OAuthClient.step session state2
   (OAuth.OAuthClient.TokenReceived tokenJson)
 ```
 
+## Example
+
+`make example` builds and runs [`examples/demo.sml`](examples/demo.sml), which
+generates a PKCE pair from a literal seed, builds an authorization URL and a
+token-exchange request, and drives `OAuthClient`'s FSM through
+`Idle -> Authorizing -> Exchanging -> Authenticated -> Refreshing ->
+Authenticated` using hand-built in-memory JSON token responses (no network
+I/O; output is byte-identical under MLton and Poly/ML):
+
+```
+PKCE (seed=42):
+  verifier  = fxYMuqHCrgjEIlgmXJPkS9PTCbBrrVBELETZp~o00jiNd-q9
+  challenge = cxx5RRtJcTo6orih1rwsJT7-hQl14ejLbppiLqc8Kd8
+  method    = S256
+  Appendix B test vector matches: true
+
+Authorization URL:
+  https://auth.example.com/authorize?response_type=code&client_id=client-abc&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcb&scope=openid+profile&state=state-xyz&code_challenge=cxx5RRtJcTo6orih1rwsJT7-hQl14ejLbppiLqc8Kd8&code_challenge_method=S256
+
+Token exchange request:
+  POST https://auth.example.com/token
+  body = grant_type=authorization_code&code=auth-code-1&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcb&client_id=client-abc&code_verifier=fxYMuqHCrgjEIlgmXJPkS9PTCbBrrVBELETZp~o00jiNd-q9
+
+Client FSM:
+  StartAuth    : Authorizing  [-]
+  CodeReceived : Exchanging  [request]
+  TokenReceived: Authenticated {accessToken=at-001, tokenType=Bearer, expiresIn=3600, refreshToken=rt-001, scope=openid profile}  [-]
+  TokenExpired  : Refreshing {accessToken=at-001, tokenType=Bearer, expiresIn=3600, refreshToken=rt-001, scope=openid profile}  [request]
+  RefreshReceived: Authenticated {accessToken=at-002, tokenType=Bearer, expiresIn=1800, refreshToken=NONE, scope=NONE}  [-]
+
+Mismatched-state CodeReceived resets to: Idle  [-]
+
+fromJsonString on a raw response:
+  {accessToken=at-999, tokenType=Bearer, expiresIn=60, refreshToken=NONE, scope=NONE}
+```
+
 ## PKCE test vector
 
 The library is verified against [RFC 7636 Appendix B](https://datatracker.ietf.org/doc/html/rfc7636#appendix-B):
