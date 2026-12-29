@@ -15,10 +15,13 @@
      - `OAuthToken`   -- the token record `{accessToken, tokenType, expiresIn,
        refreshToken, scope}`; `fromJson` parses the RFC 6749 section 5.1
        successful token response.
-     - `OAuthClient`  -- the pure FSM. States: `Idle | Authorizing of pkce |
-       Exchanging of {code, state} | Authenticated of token | Refreshing |
-       Failed`. `step : state * event -> state * request option` advances the
-       machine; the returned request (if any) is to be executed by the caller.
+     - `OAuthClient`  -- the pure FSM. States: `Idle | Authorizing of pkce * state |
+       Exchanging of pkce * code * state | Authenticated of token |
+       Refreshing of token | Failed of string`.
+       `step : config -> state -> event -> state * unit option` advances the
+       machine and returns `SOME ()` when a request is due;
+       `requestFor : config -> state -> request option` builds that request
+       from the new state, for the caller to execute.
      - `OAuthRequest` -- HTTP request records for the token exchange and
        refresh grant types, constructed from the session parameters.
 
@@ -55,7 +58,8 @@ sig
     (* Build the authorization URL. `endpoint` is the authorization server's
        endpoint; `redirectUri`, `scopes`, `state`, and `pkce` are the session
        parameters. The returned URL has response_type=code and all params
-       form-encoded. *)
+       form-encoded. A query already present in `endpoint` is kept, and `scope`
+       is left out when `scopes` is empty. *)
     val authorizationUrl :
       { endpoint    : string,
         clientId    : string,
@@ -78,9 +82,9 @@ sig
     (* Parse a successful token response JSON object. Returns NONE if
        access_token or token_type is missing. expiresIn is parsed from the
        optional `expires_in` integer field, narrowed from the parser's
-       arbitrary-precision `IntInf.int` to a machine `int`; a value outside
-       this compiler's `Int` range narrows to NONE (as if the field were
-       absent) rather than raising. *)
+       arbitrary-precision `IntInf.int` to a machine `int`; a negative value
+       or one above 2^31-1 gives NONE (as if the field were absent) on every
+       compiler. *)
     val fromJson : Json.json -> token option
 
     (* Convenience: parse a JSON string. *)
@@ -133,14 +137,23 @@ sig
       | RefreshReceived of Json.json
       | Error of string
 
-    (* Advance the FSM. Returns the next state and, if the caller should make
-       an HTTP request, SOME request descriptor is returned (the caller maps
-       it to a concrete `OAuthRequest.request` using the session's endpoints).
+    (* Advance the FSM. Returns the next state and `SOME ()` if the caller
+       should now make an HTTP request, which `requestFor` builds from the
+       next state.
        On `CodeReceived` with a mismatched state, the machine resets to Idle
        and returns NONE (security: never exchange a code from a mismatched
-       state). *)
+       state). `TokenExpired` on a token without a refresh token gives
+       `Failed "no refresh token"`, since the user has to authorize again. When
+       a refresh response omits `refresh_token` or `scope`, the previous value
+       is kept. *)
     val step : { clientId : string, redirectUri : string,
                  tokenEndpoint : string, clientSecret : string option }
                -> state -> event -> state * unit option
+
+    (* The HTTP request a state is waiting on: the code exchange in
+       `Exchanging`, the refresh in `Refreshing`, NONE in every other state. *)
+    val requestFor : { clientId : string, redirectUri : string,
+                       tokenEndpoint : string, clientSecret : string option }
+                     -> state -> OAuthRequest.request option
   end
 end

@@ -24,7 +24,8 @@ parsing), and [`sml-random`](https://github.com/sjqtentacles/sml-random)
 - `OAuthClient` — pure FSM: states `Idle | Authorizing | Exchanging |
   Authenticated | Refreshing | Failed`. `step` advances on events
   (`StartAuth`, `CodeReceived`, `TokenReceived`, `TokenExpired`,
-  `RefreshReceived`, `Error`).
+  `RefreshReceived`, `Error`) and says when a request is due; `requestFor`
+  builds that request from the new state.
 - `OAuthRequest` — HTTP request records for the authorization-code and
   refresh-token grant types (form-encoded POST bodies).
 
@@ -45,9 +46,9 @@ across both.
 (`JInt of IntInf.int`), so large numeric fields never overflow at parse time —
 neither MLton's fixed-width default `int` (32-bit) nor Poly/ML's fixed-width
 `int` (63-bit) is an arbitrary-precision type. `OAuthToken` narrows the numeric
-`expires_in` field to a machine `int`; a value outside this compiler's `Int`
-range narrows to `NONE` (as if absent) rather than raising, keeping the output
-identical on both compilers.
+`expires_in` field to a machine `int`; a negative value or one above 2^31-1
+gives `NONE` (as if absent) on every compiler, keeping the output identical on
+both.
 
 ## Building and testing
 
@@ -86,6 +87,7 @@ val (state1, _) = OAuth.OAuthClient.step session
 (* ... redirect the user; receive callback with code + state ... *)
 val (state2, _) = OAuth.OAuthClient.step session state1
   (OAuth.OAuthClient.CodeReceived ("thecode", "xyz"))
+val SOME request = OAuth.OAuthClient.requestFor session state2
 (* ... execute the token exchange request; parse JSON ... *)
 val (state3, _) = OAuth.OAuthClient.step session state2
   (OAuth.OAuthClient.TokenReceived tokenJson)
@@ -119,7 +121,7 @@ Client FSM:
   CodeReceived : Exchanging  [request]
   TokenReceived: Authenticated {accessToken=at-001, tokenType=Bearer, expiresIn=3600, refreshToken=rt-001, scope=openid profile}  [-]
   TokenExpired  : Refreshing {accessToken=at-001, tokenType=Bearer, expiresIn=3600, refreshToken=rt-001, scope=openid profile}  [request]
-  RefreshReceived: Authenticated {accessToken=at-002, tokenType=Bearer, expiresIn=1800, refreshToken=NONE, scope=NONE}  [-]
+  RefreshReceived: Authenticated {accessToken=at-002, tokenType=Bearer, expiresIn=1800, refreshToken=rt-001, scope=openid profile}  [-]
 
 Mismatched-state CodeReceived resets to: Idle  [-]
 

@@ -169,7 +169,7 @@ struct
 
       (* Exchanging --TokenReceived--> Authenticated *)
       val tokenJson2 =
-        "{\"access_token\":\"AT123\",\"token_type\":\"Bearer\",\"expires_in\":3600}"
+        "{\"access_token\":\"AT123\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"refresh_token\":\"RT123\",\"scope\":\"read\"}"
       val (s3, r3) = OAuth.OAuthClient.step session s2
         (OAuth.OAuthClient.TokenReceived
            (case Json.parseJson tokenJson2 of CharParsec.Ok j => j
@@ -245,6 +245,96 @@ struct
         (true, String.isSubstring "refresh_token=rt123" (#body refreshReq))
       val () = checkBool "refresh body no client_secret"
         (true, not (String.isSubstring "client_secret" (#body refreshReq)))
+
+      val () = section "authorization URL: existing query, empty scope"
+
+      fun urlFor (endpoint, scopes) = OAuth.OAuthUrl.authorizationUrl
+        { endpoint = endpoint, clientId = "c", redirectUri = "r",
+          scopes = scopes, state = "s", pkce = pkce2 }
+      val tail = "&state=s&code_challenge=c&code_challenge_method=S256"
+      val head = "response_type=code&client_id=c&redirect_uri=r"
+      val () = checkString "endpoint without a query"
+        ("https://as.example/authorize?" ^ head ^ "&scope=x+y" ^ tail,
+         urlFor ("https://as.example/authorize", ["x", "y"]))
+      val () = checkString "endpoint query is retained"
+        ("https://as.example/authorize?tenant=a&" ^ head ^ "&scope=x" ^ tail,
+         urlFor ("https://as.example/authorize?tenant=a", ["x"]))
+      val () = checkString "endpoint ending in ?"
+        ("https://as.example/authorize?" ^ head ^ "&scope=x" ^ tail,
+         urlFor ("https://as.example/authorize?", ["x"]))
+      val () = checkString "endpoint query ending in &"
+        ("https://as.example/authorize?tenant=a&" ^ head ^ "&scope=x" ^ tail,
+         urlFor ("https://as.example/authorize?tenant=a&", ["x"]))
+      val () = checkString "no scopes, no scope parameter"
+        ("https://as.example/authorize?" ^ head ^ tail,
+         urlFor ("https://as.example/authorize", []))
+
+      val () = section "expires_in range"
+
+      fun expiry n =
+        case OAuth.OAuthToken.fromJsonString
+               ("{\"access_token\":\"a\",\"token_type\":\"Bearer\",\"expires_in\":" ^ n ^ "}") of
+            SOME t => (case #expiresIn t of SOME e => Int.toString e | NONE => "NONE")
+          | NONE => "no token"
+      val () = checkString "expires_in 0" ("0", expiry "0")
+      val () = checkString "expires_in 2^31-1" ("2147483647", expiry "2147483647")
+      val () = checkString "expires_in 2^31" ("NONE", expiry "2147483648")
+      val () = checkString "expires_in 3000000000" ("NONE", expiry "3000000000")
+      val () = checkString "expires_in -1" ("NONE", expiry "-1")
+
+      val () = section "refresh"
+
+      fun json s = case Json.parseJson s of CharParsec.Ok j => j | _ => Json.JNull
+      fun opt NONE = "NONE" | opt (SOME s) = s
+      fun show st =
+        case st of
+            OAuth.OAuthClient.Authenticated t =>
+              String.concatWith " "
+                ["Authenticated", #accessToken t,
+                 (case #expiresIn t of SOME e => Int.toString e | NONE => "NONE"),
+                 opt (#refreshToken t), opt (#scope t)]
+          | OAuth.OAuthClient.Failed m => "Failed " ^ m
+          | _ => "other"
+      fun refreshed s =
+        show (#1 (OAuth.OAuthClient.step session s4
+                    (OAuth.OAuthClient.RefreshReceived (json s))))
+      val () = checkString "omitted refresh_token and scope are kept"
+        ("Authenticated AT2 NONE RT123 read",
+         refreshed "{\"access_token\":\"AT2\",\"token_type\":\"Bearer\"}")
+      val () = checkString "returned refresh_token and scope replace the old ones"
+        ("Authenticated AT2 60 RT2 write",
+         refreshed "{\"access_token\":\"AT2\",\"token_type\":\"Bearer\",\"expires_in\":60,\"refresh_token\":\"RT2\",\"scope\":\"write\"}")
+
+      val (s6, r6) = OAuth.OAuthClient.step session
+        (OAuth.OAuthClient.Authenticated
+           { accessToken = "AT123", tokenType = "Bearer", expiresIn = NONE,
+             refreshToken = NONE, scope = NONE })
+        OAuth.OAuthClient.TokenExpired
+      val () = checkString "TokenExpired without a refresh token"
+        ("Failed no refresh token", show s6)
+      val () = checkBool "TokenExpired without a refresh token: no request"
+        (true, r6 = NONE)
+
+      val () = section "requestFor"
+
+      val () = checkBool "Exchanging: the code exchange request"
+        (true,
+         OAuth.OAuthClient.requestFor session s2 =
+           SOME (OAuth.OAuthRequest.tokenExchange
+                   { tokenEndpoint = "https://auth.example.com/token",
+                     clientId = "client-123", clientSecret = NONE,
+                     redirectUri = "https://app.example.com/callback",
+                     code = "thecode", pkce = pkce2 }))
+      val () = checkBool "Refreshing: the refresh request"
+        (true,
+         OAuth.OAuthClient.requestFor session s4 =
+           SOME (OAuth.OAuthRequest.refresh
+                   { tokenEndpoint = "https://auth.example.com/token",
+                     clientId = "client-123", clientSecret = NONE,
+                     refreshToken = "RT123" }))
+      val () = checkBool "no request in the other states"
+        (true, List.all (fn st => OAuth.OAuthClient.requestFor session st = NONE)
+                 [OAuth.OAuthClient.Idle, s1, s3, s5, s6])
     in
       ()
     end
