@@ -8,14 +8,13 @@ Standard ML.
 Part of the `sjqtentacles` monorepo of SML libraries. It builds on
 [`sml-codec`](https://github.com/sjqtentacles/sml-codec) (Base64 + SHA-256 for
 PKCE), [`sml-uri`](https://github.com/sjqtentacles/sml-uri) (URL building),
-[`sml-json`](https://github.com/sjqtentacles/sml-json) (token response
-parsing), and [`sml-random`](https://github.com/sjqtentacles/sml-random)
-(seeded verifier generation).
+and [`sml-json`](https://github.com/sjqtentacles/sml-json) (token response
+parsing).
 
 ## Features
 
-- `OAuthPkce` — generate `{verifier, challenge, method}` from a deterministic
-  seed. Challenge = `Base64.encodeUrl (Sha256.digest verifier)` per RFC 7636
+- `OAuthPkce` — make `{verifier, challenge, method}` from 32 to 96 secure
+  random bytes that you pass in. Challenge = `Base64.encodeUrl (Sha256.digest verifier)` per RFC 7636
   section 4.2. Verified against the RFC 7636 Appendix B test vector.
 - `OAuthUrl` — authorization-endpoint URL builder with all required params
   (`response_type=code`, `client_id`, `redirect_uri`, `scope`, `state`,
@@ -38,7 +37,7 @@ suite.
 ## Portability
 
 Pure Standard ML using only the Basis library (plus the vendored `sml-codec`,
-`sml-uri`, `sml-json`, and `sml-random`) — no FFI, no threads, no sockets.
+`sml-uri`, and `sml-json`) — no FFI, no threads, no sockets.
 Verified on **MLton** and **Poly/ML**, with identical, deterministic output
 across both.
 
@@ -61,10 +60,28 @@ make clean
 
 ## Usage
 
+The PKCE verifier and the `state` parameter are secrets, so both need fresh
+bytes from the operating system for every login:
+
 ```sml
-(* Generate a PKCE pair from a seed. *)
-val rng = Random.fromInt 42
-val (pkce, rng') = OAuth.OAuthPkce.generate rng
+(* n bytes from the operating system's secure generator (Linux, macOS, BSD) *)
+fun osRandom n =
+  let
+    val f = BinIO.openIn "/dev/urandom"
+    val v = BinIO.inputN (f, n) handle e => (BinIO.closeIn f; raise e)
+  in
+    BinIO.closeIn f;
+    if Word8Vector.length v = n then Byte.bytesToString v
+    else raise Fail "osRandom: too few bytes"
+  end
+```
+
+Never use a seeded generator such as `sml-random` here: one output reveals all
+the others.
+
+```sml
+val pkce  = OAuth.OAuthPkce.generate (osRandom 32)
+val state = Base64.encodeUrl (osRandom 16)
 
 (* Build the authorization URL. *)
 val url = OAuth.OAuthUrl.authorizationUrl
@@ -72,7 +89,7 @@ val url = OAuth.OAuthUrl.authorizationUrl
     clientId = "client-123",
     redirectUri = "https://app.example.com/callback",
     scopes = ["read", "write"],
-    state = "xyz",
+    state = state,
     pkce = pkce }
 
 (* Drive the FSM. *)
@@ -83,38 +100,42 @@ val session =
     clientSecret = NONE }
 val (state1, _) = OAuth.OAuthClient.step session
   OAuth.OAuthClient.Idle
-  (OAuth.OAuthClient.StartAuth (pkce, "xyz"))
-(* ... redirect the user; receive callback with code + state ... *)
+  (OAuth.OAuthClient.StartAuth (pkce, state))
+(* ... redirect the user; receive callback with code + returnedState ... *)
 val (state2, _) = OAuth.OAuthClient.step session state1
-  (OAuth.OAuthClient.CodeReceived ("thecode", "xyz"))
+  (OAuth.OAuthClient.CodeReceived (code, returnedState))
 val SOME request = OAuth.OAuthClient.requestFor session state2
 (* ... execute the token exchange request; parse JSON ... *)
 val (state3, _) = OAuth.OAuthClient.step session state2
   (OAuth.OAuthClient.TokenReceived tokenJson)
 ```
 
+Until December 2026, `generate` took a `Random.t`, which made guessable verifiers.
+Pass `osRandom 32` instead; it now returns only the PKCE record. `Random` is no
+longer re-exported by this library.
+
 ## Example
 
 `make example` builds and runs [`examples/demo.sml`](examples/demo.sml), which
-generates a PKCE pair from a literal seed, builds an authorization URL and a
+makes a PKCE pair from fixed demo bytes, builds an authorization URL and a
 token-exchange request, and drives `OAuthClient`'s FSM through
 `Idle -> Authorizing -> Exchanging -> Authenticated -> Refreshing ->
 Authenticated` using hand-built in-memory JSON token responses (no network
 I/O; output is byte-identical under MLton and Poly/ML):
 
 ```
-PKCE (seed=42):
-  verifier  = fxYMuqHCrgjEIlgmXJPkS9PTCbBrrVBELETZp~o00jiNd-q9
-  challenge = cxx5RRtJcTo6orih1rwsJT7-hQl14ejLbppiLqc8Kd8
+PKCE (fixed demo bytes):
+  verifier  = ZGVtbyBvbmx5OiB0aGVzZSBhcmUgbm90IHJhbmRvbSE
+  challenge = xKIqlJTVzTrX-ZlHZ_5zZNkZSswZdY-UzZKkvZaApqc
   method    = S256
   Appendix B test vector matches: true
 
 Authorization URL:
-  https://auth.example.com/authorize?response_type=code&client_id=client-abc&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcb&scope=openid+profile&state=state-xyz&code_challenge=cxx5RRtJcTo6orih1rwsJT7-hQl14ejLbppiLqc8Kd8&code_challenge_method=S256
+  https://auth.example.com/authorize?response_type=code&client_id=client-abc&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcb&scope=openid+profile&state=state-xyz&code_challenge=xKIqlJTVzTrX-ZlHZ_5zZNkZSswZdY-UzZKkvZaApqc&code_challenge_method=S256
 
 Token exchange request:
   POST https://auth.example.com/token
-  body = grant_type=authorization_code&code=auth-code-1&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcb&client_id=client-abc&code_verifier=fxYMuqHCrgjEIlgmXJPkS9PTCbBrrVBELETZp~o00jiNd-q9
+  body = grant_type=authorization_code&code=auth-code-1&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcb&client_id=client-abc&code_verifier=ZGVtbyBvbmx5OiB0aGVzZSBhcmUgbm90IHJhbmRvbSE
 
 Client FSM:
   StartAuth    : Authorizing  [-]
@@ -143,8 +164,6 @@ verifier `"dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"` produces challenge
   for query string construction.
 - [`sml-json`](https://github.com/sjqtentacles/sml-json) — token response
   parsing (transitively vendors `sml-parsec`).
-- [`sml-random`](https://github.com/sjqtentacles/sml-random) — SplitMix64-based
-  seeded verifier generation.
 
 `sml-crypto` is intentionally NOT a dependency — PKCE only needs SHA-256 and
 Base64URL, both provided by `sml-codec`.

@@ -26,15 +26,22 @@ struct
 
       val () = section "PKCE generation"
 
-      (* Seeded generation is deterministic: same seed -> same verifier. *)
-      val rng1 = Random.fromInt 42
-      val rng2 = Random.fromInt 42
-      val (pk1, _) = OAuth.OAuthPkce.generate rng1
-      val (pk2, _) = OAuth.OAuthPkce.generate rng2
-      val () = checkString "seeded verifier deterministic"
-        (#verifier pk1, #verifier pk2)
-      val () = checkString "seeded challenge deterministic"
-        (#challenge pk1, #challenge pk2)
+      (* The 32 octets of RFC 7636 Appendix B *)
+      val octets = String.implode (List.map Char.chr
+        [116, 24, 223, 180, 151, 153, 224, 37, 79, 250, 96, 125, 216, 173, 187, 186,
+         22, 212, 37, 77, 105, 214, 191, 240, 91, 88, 5, 88, 83, 132, 141, 121])
+      val pk1 = OAuth.OAuthPkce.generate octets
+      val () = checkString "Appendix B octets give its verifier" (v, #verifier pk1)
+      val () = checkString "Appendix B octets give its challenge" (expectedC, #challenge pk1)
+      fun zeros n = CharVector.tabulate (n, fn _ => #"\000")
+      fun rejects n =
+        (ignore (OAuth.OAuthPkce.generate (zeros n)); false)
+        handle OAuth.OAuthPkce.Entropy _ => true
+      val () = checkBool "no bytes are refused" (true, rejects 0)
+      val () = checkBool "31 bytes are refused" (true, rejects 31)
+      val () = checkBool "97 bytes are refused" (true, rejects 97)
+      val () = checkString "96 bytes give the longest verifier, 128 characters"
+        ("128", Int.toString (String.size (#verifier (OAuth.OAuthPkce.generate (zeros 96)))))
       val () = checkString "method is S256" ("S256", #method pk1)
       (* Verifier length 43-128 per RFC 7636 section 4.1. *)
       val vlen = String.size (#verifier pk1)
