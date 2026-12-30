@@ -1,5 +1,6 @@
 (* demo.sml - drives the sml-oauth PKCE + authorization-code flow end to
-   end entirely in memory: a literal seed for PKCE, and hand-built JSON
+   end entirely in memory: FIXED bytes for PKCE (a real program must take
+   fresh ones from the operating system, see the README), and hand-built JSON
    token responses standing in for the token endpoint. No network I/O. *)
 
 structure O      = OAuth
@@ -27,9 +28,9 @@ fun stateLabel Client.Idle              = "Idle"
 
 fun actLabel NONE = "-" | actLabel (SOME ()) = "request"
 
-(* ---- PKCE (RFC 7636), from a literal seed ---- *)
-val () = print "PKCE (seed=42):\n"
-val (pkce, _) = Pkce.generate (Random.fromInt 42)
+(* ---- PKCE (RFC 7636), from fixed demo bytes ---- *)
+val () = print "PKCE (fixed demo bytes):\n"
+val pkce = Pkce.generate "demo only: these are not random!"   (* 32 bytes *)
 val () = print ("  verifier  = " ^ #verifier pkce ^ "\n")
 val () = print ("  challenge = " ^ #challenge pkce ^ "\n")
 val () = print ("  method    = " ^ #method pkce ^ "\n")

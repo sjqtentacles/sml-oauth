@@ -5,7 +5,7 @@
    The library is split into five modules:
 
      - `OAuthPkce`    -- generate a PKCE {verifier, challenge, method} triple
-       from a caller-supplied seed. The challenge is
+       from secure random bytes that the caller supplies. The challenge is
        `Base64.encodeUrl (Sha256.digest verifier)` per RFC 7636 section 4.2.
        `method` is always `"S256"`; callers that prefer `"plain"` may set the
        challenge to the verifier directly.
@@ -26,8 +26,7 @@
        refresh grant types, constructed from the session parameters.
 
    The library uses `sml-codec` (Base64 + SHA-256) for PKCE, `sml-uri` for URL
-   construction, `sml-json` for token response parsing, and `sml-random` for
-   seeded verifier generation. `sml-crypto` is NOT needed (PKCE uses only
+   construction, and `sml-json` for token response parsing. `sml-crypto` is NOT needed (PKCE uses only
    SHA-256 + Base64URL, both in sml-codec). *)
 
 signature OAUTH =
@@ -38,10 +37,18 @@ sig
   structure OAuthPkce : sig
     type pkce = { verifier : string, challenge : string, method : string }
 
-    (* Generate a PKCE triple from a deterministic seed. The verifier is a
-       43-128 character URL-safe string; the challenge is
-       Base64URL(SHA256(verifier)) without padding; method is "S256". *)
-    val generate : Random.t -> pkce * Random.t
+    (* Raised by `generate`; the string says what is wrong with the bytes. *)
+    exception Entropy of string
+
+    (* Make a PKCE triple from random bytes. The verifier is their Base64URL
+       form without padding (RFC 7636 section 4.1), 43 characters for 32 bytes;
+       the challenge is Base64URL(SHA256(verifier)) without padding; method is
+       "S256".
+       The verifier is a secret, so the argument must be 32 to 96 bytes taken
+       from the operating system's secure generator (such as /dev/urandom) for
+       this one call. Raises Entropy for any other length. It cannot tell
+       whether the bytes are really random. *)
+    val generate : string -> pkce
 
     (* Compute the challenge for a known verifier (RFC 7636 Appendix B test
        vector uses this). challenge = Base64.encodeUrl (Sha256.digest v). *)
@@ -57,7 +64,9 @@ sig
   structure OAuthUrl : sig
     (* Build the authorization URL. `endpoint` is the authorization server's
        endpoint; `redirectUri`, `scopes`, `state`, and `pkce` are the session
-       parameters. The returned URL has response_type=code and all params
+       parameters. `state` protects the callback against forged requests, so
+       make it from fresh secure random bytes too, for example
+       `Base64.encodeUrl` of 16 of them. The returned URL has response_type=code and all params
        form-encoded. A query already present in `endpoint` is kept, and `scope`
        is left out when `scopes` is empty. *)
     val authorizationUrl :

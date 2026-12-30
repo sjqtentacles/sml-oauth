@@ -12,22 +12,20 @@ struct
   struct
     type pkce = { verifier : string, challenge : string, method : string }
 
-    (* RFC 7636 section 4.1: verifier characters are unreserved [A-Z / a-z /
-       0-9 / - . _ ~], length 43-128. We generate 48 chars from the alphabet. *)
-    val alphabet =
-      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+    exception Entropy of string
 
     (* challenge = Base64URL(SHA256(verifier)), no padding. *)
     fun challengeFor verifier =
       Base64.encodeUrl (Sha256.digest verifier)
 
-    fun generate (rng : Random.t) =
-      let
-        val (verifier, rng') = Random.token rng alphabet 48
-        val challenge = challengeFor verifier
-      in
-        ({ verifier = verifier, challenge = challenge, method = "S256" }, rng')
-      end
+    (* Base64URL of 32..96 bytes is 43..128 characters, the range RFC 7636
+       section 4.1 allows; it recommends 32 random bytes. *)
+    fun generate entropy =
+      if String.size entropy < 32 orelse String.size entropy > 96 then
+        raise Entropy "OAuth.OAuthPkce.generate: needs 32 to 96 random bytes"
+      else
+        let val verifier = Base64.encodeUrl entropy
+        in { verifier = verifier, challenge = challengeFor verifier, method = "S256" } end
 
     (* RFC 7636 Appendix B test vector. *)
     val testVerifier  = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"

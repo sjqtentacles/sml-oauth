@@ -1,13 +1,12 @@
 (* Source files for sml-oauth, in dependency order. Vendors sml-codec
-   (Base64 + SHA-256 for PKCE), sml-uri (URL building), sml-json (token
-   response parsing), and sml-random (seeded verifier generation). *)
+   (Base64 + SHA-256 for PKCE), sml-uri (URL building), and sml-json (token
+   response parsing). *)
 
 $(SML_LIB)/basis/basis.mlb
 
 ../sml-codec/lib/github.com/sjqtentacles/sml-codec/sources.mlb
 ../sml-uri/lib/github.com/sjqtentacles/sml-uri/sources.mlb
 ../sml-json/sources.mlb
-../sml-random/lib/github.com/sjqtentacles/sml-random/sources.mlb
 
 oauth.sig
 oauth.sml

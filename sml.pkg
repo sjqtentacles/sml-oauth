@@ -4,5 +4,4 @@ require {
   github.com/sjqtentacles/sml-uri
   github.com/sjqtentacles/sml-codec
   github.com/sjqtentacles/sml-json
-  github.com/sjqtentacles/sml-random
 }
