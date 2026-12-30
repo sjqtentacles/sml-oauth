@@ -47,17 +47,27 @@ struct
     fun authorizationUrl { endpoint, clientId, redirectUri, scopes, state, pkce } =
       let
         val { verifier = _, challenge, method } = pkce
+        (* scope is optional (RFC 6749 section 4.1.1): omit it when empty *)
+        val scopeParam =
+          case String.concatWith " " scopes of
+              "" => []
+            | s => [("scope", s)]
         val params =
           [ ("response_type", "code"),
             ("client_id", clientId),
-            ("redirect_uri", redirectUri),
-            ("scope", String.concatWith " " scopes),
-            ("state", state),
+            ("redirect_uri", redirectUri) ]
+          @ scopeParam @
+          [ ("state", state),
             ("code_challenge", challenge),
             ("code_challenge_method", method) ]
-        val query = buildQuery params
+        (* a query already in the endpoint must be retained (section 3.1) *)
+        val sep =
+          if not (Char.contains endpoint #"?") then "?"
+          else if String.isSuffix "?" endpoint orelse String.isSuffix "&" endpoint
+          then ""
+          else "&"
       in
-        endpoint ^ "?" ^ query
+        endpoint ^ sep ^ buildQuery params
       end
   end
 
@@ -79,17 +89,17 @@ struct
         | SOME (_, Json.JStr s) => SOME s
         | SOME _ => NONE
 
-    (* `Json.JInt` now carries an arbitrary-precision `IntInf.int`, so we
-       narrow to a machine `int` here. OAuth numeric fields like `expires_in`
-       (a lifetime in seconds) fit comfortably in a machine `int` on both
-       MLton (fixed-width default int, 32-bit) and Poly/ML (fixed-width int,
-       63-bit); a value outside this compiler's `Int` range yields NONE rather
-       than raising `Overflow`. Equivalent to `Json.asInt` on the field value. *)
-    fun intField kvs key =
+    (* A lifetime in seconds. `Json.asInt` narrows the arbitrary-precision
+       `JInt` to the signed 32-bit range on every compiler, so the result does
+       not depend on the width of `int`; a value outside that range, or a
+       negative one, is treated as absent. *)
+    fun lifetimeField kvs key =
       case List.find (fn (k, _) => k = key) kvs of
           NONE => NONE
-        | SOME (_, Json.JInt n) => (SOME (IntInf.toInt n) handle Overflow => NONE)
-        | SOME _ => NONE
+        | SOME (_, v) =>
+            (case Json.asInt v of
+                 SOME n => if n < 0 then NONE else SOME n
+               | NONE => NONE)
 
     fun fromJson json =
       case json of
@@ -98,7 +108,7 @@ struct
                  (SOME at, SOME tt) =>
                    SOME { accessToken = at,
                           tokenType = tt,
-                          expiresIn = intField kvs "expires_in",
+                          expiresIn = lifetimeField kvs "expires_in",
                           refreshToken = strField kvs "refresh_token",
                           scope = strField kvs "scope" }
                | _ => NONE)
@@ -184,10 +194,26 @@ struct
       | RefreshReceived of Json.json
       | Error of string
 
+    (* A refresh response may omit refresh_token (RFC 6749 section 6), in which
+       case the old one stays valid, and scope (section 5.1), which then is
+       unchanged. *)
+    fun carryOver (old : OAuthToken.token, new : OAuthToken.token)
+        : OAuthToken.token =
+      let
+        fun orOld (SOME x, _) = SOME x
+          | orOld (NONE, y) = y
+      in
+        { accessToken = #accessToken new,
+          tokenType = #tokenType new,
+          expiresIn = #expiresIn new,
+          refreshToken = orOld (#refreshToken new, #refreshToken old),
+          scope = orOld (#scope new, #scope old) }
+      end
+
     (* The step function is pure; the returned unit option is SOME () when
        the caller should perform an HTTP request (the request shape is
-       determined by the state/event; the caller constructs the concrete
-       OAuthRequest using the session params). *)
+       determined by the new state; `requestFor` constructs the concrete
+       OAuthRequest from it and the session params). *)
     fun step _ state event =
       case (state, event) of
           (Idle, StartAuth (pkce, stateParam)) =>
@@ -203,13 +229,28 @@ struct
                  SOME token => (Authenticated token, NONE)
                | NONE => (Failed "invalid token response", NONE))
         | (Authenticated token, TokenExpired) =>
-            (Refreshing token, SOME ())
-        | (Refreshing _, RefreshReceived json) =>
+            (case #refreshToken token of
+                 SOME _ => (Refreshing token, SOME ())
+               | NONE => (Failed "no refresh token", NONE))
+        | (Refreshing old, RefreshReceived json) =>
             (case OAuthToken.fromJson json of
-                 SOME token => (Authenticated token, NONE)
+                 SOME new => (Authenticated (carryOver (old, new)), NONE)
                | NONE => (Failed "invalid refresh response", NONE))
         | (_, Error msg) => (Failed msg, NONE)
         | _ => (state, NONE)
+
+    fun requestFor { clientId, redirectUri, tokenEndpoint, clientSecret } state =
+      case state of
+          Exchanging (pkce, code, _) =>
+            SOME (OAuthRequest.tokenExchange
+                    { tokenEndpoint = tokenEndpoint, clientId = clientId,
+                      clientSecret = clientSecret, redirectUri = redirectUri,
+                      code = code, pkce = pkce })
+        | Refreshing { refreshToken = SOME rt, ... } =>
+            SOME (OAuthRequest.refresh
+                    { tokenEndpoint = tokenEndpoint, clientId = clientId,
+                      clientSecret = clientSecret, refreshToken = rt })
+        | _ => NONE
   end
 
 end
