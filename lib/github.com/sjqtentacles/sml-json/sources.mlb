@@ -8,3 +8,5 @@ sml-parsec/parsec.mlb
 json.sig
 json.sml
 jsonPretty.sml
+jsonUtil.sig
+jsonUtil.sml
